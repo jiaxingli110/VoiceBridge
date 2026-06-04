@@ -1,0 +1,15 @@
+{
+  "name": "voicebridge-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop real-time voice translation assistant",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "start": "electron . --log-level=3",
+    "dev": "electron . --log-level=3",
+    "check": "node --check renderer/app.js && node --check desktop/main.cjs && node --check desktop/preload.cjs"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0"
+  }
+}

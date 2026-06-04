@@ -1,0 +1,16 @@
+node_modules/
+dist/
+
+local_server/models/
+local_server/__pycache__/
+local_server/*.log
+
+*.pyc
+*.pyo
+*.exe
+
+.env
+.env.*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>实时语音翻译助手</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="会话与语言预设">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <img src="../assets/app-icon.svg" alt="" />
+          </span>
+          <div>
+            <strong>VoiceBridge</strong>
+            <span>实时翻译</span>
+          </div>
+        </div>
+
+        <button class="new-session" id="newSessionBtn" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          新会话
+        </button>
+
+        <nav class="session-list" aria-label="最近会话">
+          <button class="session active" type="button">
+            <span>今天</span>
+            <strong>即时翻译</strong>
+          </button>
+          <button class="session" type="button">
+            <span>预设</span>
+            <strong>英语 -> 中文</strong>
+          </button>
+          <button class="session" type="button">
+            <span>预设</span>
+            <strong>中文 -> 英语</strong>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="mini-meter" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <p id="supportText">正在检测浏览器语音能力</p>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <div>
+            <h1>实时语音翻译</h1>
+            <p>边听边显示原文，同时输出对方能读懂的语言。</p>
+          </div>
+
+          <div class="language-bar" aria-label="语言选择">
+            <label>
+              <span>说话者</span>
+              <select id="sourceLang">
+                <option value="en-US" data-translate="en">English</option>
+                <option value="zh-CN" data-translate="zh">中文</option>
+                <option value="ja-JP" data-translate="ja">日本語</option>
+              </select>
+            </label>
+            <button class="icon-button" id="swapLangBtn" type="button" title="交换语言" aria-label="交换语言">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3" /></svg>
+            </button>
+            <label>
+              <span>听者</span>
+              <select id="targetLang">
+                <option value="zh">中文</option>
+                <option value="en">English</option>
+                <option value="ja">日本語</option>
+              </select>
+            </label>
+          </div>
+        </header>
+
+        <section class="status-strip" aria-label="连接状态">
+          <div class="status-pill" id="recognitionStatus">
+            <span class="dot"></span>
+            <strong>待机</strong>
+          </div>
+          <div class="status-item">
+            <span>识别模式</span>
+            <strong id="recognitionMode">浏览器 Web Speech</strong>
+          </div>
+          <div class="status-item">
+            <span>翻译服务</span>
+            <strong id="providerLabel">本地演示</strong>
+          </div>
+          <label class="status-select">
+            <span>输入来源</span>
+            <select id="inputSource">
+              <option value="microphone">麦克风</option>
+              <option value="system">电脑声音</option>
+            </select>
+          </label>
+          <button class="text-button" id="settingsBtn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" /><path d="M4 12h2m12 0h2M12 4v2m0 12v2M6.6 6.6 8 8m8 8 1.4 1.4M17.4 6.6 16 8m-8 8-1.4 1.4" /></svg>
+            设置
+          </button>
+        </section>
+
+        <section class="transcript-grid" aria-live="polite">
+          <article class="transcript-panel">
+            <div class="panel-head">
+              <div>
+                <span>Speaker original</span>
+                <h2>说话者原文</h2>
+              </div>
+              <div class="wave" id="waveform" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+            <div class="interim-box" id="interimBox">点击下方麦克风开始说话。</div>
+            <div class="utterances" id="sourceList"></div>
+          </article>
+
+          <article class="transcript-panel translated">
+            <div class="panel-head">
+              <div>
+                <span>Listener translation</span>
+                <h2>听者译文</h2>
+              </div>
+              <span class="live-tag" id="liveTag">Ready</span>
+            </div>
+            <div class="translation-preview" id="translationPreview">译文会实时出现在这里。</div>
+            <div class="utterances" id="targetList"></div>
+          </article>
+        </section>
+      </main>
+
+      <aside class="settings-drawer" id="settingsDrawer" aria-label="翻译设置" aria-hidden="true">
+        <div class="drawer-head">
+          <div>
+            <span>Local models</span>
+            <h2>本地模型设置</h2>
+          </div>
+          <button class="icon-button" id="closeSettingsBtn" type="button" title="关闭设置" aria-label="关闭设置">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
+
+        <label class="field advanced-field">
+          <span>语音识别提供商</span>
+          <select id="speechProvider">
+            <option value="realtime">OpenAI Realtime</option>
+            <option value="desktop-stt">桌面云端 STT</option>
+            <option value="web-speech">浏览器 Web Speech</option>
+          </select>
+        </label>
+
+        <label class="field advanced-field">
+          <span>STT API 地址</span>
+          <input id="sttEndpoint" type="url" placeholder="https://api.openai.com/v1/audio/transcriptions" />
+        </label>
+
+        <label class="field advanced-field">
+          <span>STT 模型</span>
+          <input id="sttModel" type="text" value="gpt-4o-mini-transcribe" />
+        </label>
+
+        <label class="field advanced-field">
+          <span>OpenAI API Key</span>
+          <input id="sttApiKey" type="password" placeholder="粘贴 sk- 开头的 API Key" />
+        </label>
+
+        <label class="field advanced-field">
+          <span>翻译提供商</span>
+          <select id="provider">
+            <option value="demo">本地演示词典</option>
+            <option value="libre">LibreTranslate 接口</option>
+            <option value="openai">OpenAI 兼容接口</option>
+          </select>
+        </label>
+
+        <label class="field advanced-field">
+          <span>API 地址</span>
+          <input id="apiEndpoint" type="url" placeholder="https://libretranslate.com/translate" />
+        </label>
+
+        <label class="field advanced-field">
+          <span>翻译 API Key</span>
+          <input id="apiKey" type="password" placeholder="翻译提供商需要时填写" />
+        </label>
+
+        <label class="field advanced-field">
+          <span>翻译模型</span>
+          <input id="modelName" type="text" value="gpt-4o-mini" />
+        </label>
+
+        <label class="check-field advanced-field">
+          <input id="continuousMode" type="checkbox" checked />
+          <span>持续监听并自动续接</span>
+        </label>
+
+        <button class="primary-button" id="saveSettingsBtn" type="button">关闭</button>
+        <p class="drawer-note">当前使用本地模型，不需要 OpenAI API Key。直接运行 dist 目录下的 VoiceBridge.exe 即可。</p>
+      </aside>
+
+      <footer class="control-bar">
+        <button class="round-button" id="micBtn" type="button" aria-label="开始监听">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3" /></svg>
+        </button>
+        <button class="control-button" id="pauseBtn" type="button" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg>
+          暂停
+        </button>
+        <button class="control-button" id="clearBtn" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 14h10l1-14M9 7V4h6v3" /></svg>
+          清空
+        </button>
+        <button class="control-button" id="exportBtn" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" /></svg>
+          导出
+        </button>
+        <span class="connection" id="connectionText">麦克风未连接</span>
+      </footer>
+    </div>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
