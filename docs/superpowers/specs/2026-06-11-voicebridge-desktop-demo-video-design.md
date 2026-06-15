@@ -8,7 +8,7 @@ Create a concise Windows desktop demonstration video for VoiceBridge. The video 
 
 - Runtime: exactly 60 seconds.
 - Format: 1920x1080 landscape video at 30 fps, H.264, yuv420p.
-- Audio: silent; no voiceover or background music.
+- Audio: one offline English speech sample during the live translation segment; no background music.
 - Style: real VoiceBridge desktop UI, concise bottom captions, subtle scene motion, and red animated highlight boxes.
 - Output file: `videos/desktop-demo-actual/final-annotated.mp4`.
 
@@ -48,7 +48,8 @@ Create a concise Windows desktop demonstration video for VoiceBridge. The video 
 - Capture the actual Electron-rendered application at 1920x1080.
 - Inject deterministic, non-sensitive demonstration content into the renderer so the video does not depend on microphone access or model availability.
 - Preserve the application's actual layout, colors, typography, and controls.
-- Build each scene from captured application frames with gentle movement to avoid a static slideshow feel.
+- Keep captured application frames spatially stable so controls and text do not shake.
+- Stage the translation demonstration as listening, recognized English, then translated Chinese.
 - Apply animated callouts after the base render and keep the bottom caption visible above all overlays.
 - Store all generated files under `videos/desktop-demo-actual/edit/`, with the final deliverable one level above.
 
