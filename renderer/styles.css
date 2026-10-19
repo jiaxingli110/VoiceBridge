@@ -243,6 +243,16 @@ p {
   gap: 7px;
 }
 
+#terminology {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  resize: vertical;
+}
+
 .advanced-field {
   display: none;
 }

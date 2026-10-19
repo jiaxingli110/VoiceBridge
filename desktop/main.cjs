@@ -7,7 +7,7 @@ const isDev = !app.isPackaged;
 const appRoot = isDev
   ? path.join(__dirname, "..")
   : path.resolve(process.resourcesPath, "..", "..", "..");
-const localServerUrl = "http://127.0.0.1:8765/health";
+const localServerUrl = "http://127.0.0.1:18765/health";
 const pythonPath =
   process.env.VOICEBRIDGE_PYTHON ||
   "C:\\Users\\Administrator\\miniconda3\\envs\\langchain_qwen_16g\\python.exe";
@@ -156,7 +156,7 @@ function ensureLocalServer() {
     if (healthy) return;
     localServerProcess = spawn(
       pythonPath,
-      ["-m", "uvicorn", "local_server.server:app", "--host", "127.0.0.1", "--port", "8765", "--log-level", "info"],
+      ["-m", "uvicorn", "local_server.server:app", "--host", "127.0.0.1", "--port", "18765", "--log-level", "info"],
       {
         cwd: appRoot,
         detached: false,

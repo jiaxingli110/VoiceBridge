@@ -17,3 +17,4 @@ yarn-error.log*
 
 # Generated demo-video working files (keep final deliverables outside edit/).
 videos/**/edit/
+work/

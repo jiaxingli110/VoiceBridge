@@ -7,7 +7,8 @@
   "scripts": {
     "start": "electron . --log-level=3",
     "dev": "electron . --log-level=3",
-    "check": "node --check renderer/app.js && node --check desktop/main.cjs && node --check desktop/preload.cjs"
+    "check": "node --check renderer/app.js && node --check renderer/audio-segmenter.js && node --check desktop/main.cjs && node --check desktop/preload.cjs",
+    "test": "node scripts/test-audio-segmenter.cjs && node scripts/test-realtime.cjs"
   },
   "devDependencies": {
     "electron": "^38.0.0"

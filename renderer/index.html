@@ -43,7 +43,7 @@
           <div class="mini-meter" aria-hidden="true">
             <span></span><span></span><span></span><span></span>
           </div>
-          <p id="supportText">正在检测浏览器语音能力</p>
+          <p id="supportText">正在连接本地模型服务</p>
         </div>
       </aside>
 
@@ -84,11 +84,11 @@
           </div>
           <div class="status-item">
             <span>识别模式</span>
-            <strong id="recognitionMode">浏览器 Web Speech</strong>
+            <strong id="recognitionMode">本地模型</strong>
           </div>
           <div class="status-item">
             <span>翻译服务</span>
-            <strong id="providerLabel">本地演示</strong>
+            <strong id="providerLabel">等待本地服务</strong>
           </div>
           <label class="status-select">
             <span>输入来源</span>
@@ -143,6 +143,19 @@
           </button>
         </div>
 
+        <label class="field">
+          <span>本地翻译模式</span>
+          <select id="localBackend">
+            <option value="hy-mt">质量优先 · HY-MT（支持上下文和术语）</option>
+            <option value="nllb">速度优先 · NLLB</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>术语表（每行：原词=译词，仅 HY-MT 使用）</span>
+          <textarea id="terminology" rows="6" maxlength="4000" placeholder="VoiceBridge=语桥&#10;rollback=回滚"></textarea>
+        </label>
+        <p id="settingsFeedback" role="status"></p>
+
         <label class="field advanced-field">
           <span>语音识别提供商</span>
           <select id="speechProvider">
@@ -191,12 +204,7 @@
           <input id="modelName" type="text" value="gpt-4o-mini" />
         </label>
 
-        <label class="check-field advanced-field">
-          <input id="continuousMode" type="checkbox" checked />
-          <span>持续监听并自动续接</span>
-        </label>
-
-        <button class="primary-button" id="saveSettingsBtn" type="button">关闭</button>
+        <button class="primary-button" id="saveSettingsBtn" type="button">保存设置</button>
         <p class="drawer-note">当前使用本地模型，不需要 OpenAI API Key。直接运行 dist 目录下的 VoiceBridge.exe 即可。</p>
       </aside>
 
@@ -220,6 +228,7 @@
       </footer>
     </div>
 
+    <script src="./audio-segmenter.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

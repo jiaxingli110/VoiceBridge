@@ -1,22 +1,24 @@
-const LOCAL_SERVER = "http://127.0.0.1:8765";
-const CHUNK_MS = 5000;
-const MIN_AUDIO_SECONDS = 1.8;
-const RMS_GATE = 0.014;
-const PEAK_GATE = 0.06;
+const LOCAL_SERVER = "http://127.0.0.1:18765";
 
 const state = {
-  recorder: null,
   stream: null,
   audioContext: null,
   sourceNode: null,
   processorNode: null,
-  recordingTimer: null,
-  audioBuffers: [],
   isListening: false,
   isPaused: false,
   isSending: false,
   pendingChunks: [],
   utterances: [],
+  generation: 0,
+  controller: null,
+  starting: false,
+  startToken: 0,
+  settings: { backend: "hy-mt", terms: {} },
+  segmenter: null,
+  pendingTranslations: [],
+  translationSending: false,
+  translationController: null,
 };
 
 const els = {
@@ -44,6 +46,9 @@ const els = {
   sourceList: document.querySelector("#sourceList"),
   targetList: document.querySelector("#targetList"),
   liveTag: document.querySelector("#liveTag"),
+  localBackend: document.querySelector("#localBackend"),
+  terminology: document.querySelector("#terminology"),
+  settingsFeedback: document.querySelector("#settingsFeedback"),
 };
 
 function setConnectionText(message) {
@@ -63,7 +68,7 @@ function updateListeningUi() {
   els.pauseBtn.disabled = !state.isListening;
 
   if (state.isListening && !state.isPaused) {
-    setStatus("listening", state.isSending ? "识别中" : "监听中");
+    setStatus("listening", state.isSending ? "识别中" : state.translationSending ? "翻译中" : "监听中");
     els.liveTag.textContent = "Live";
     els.liveTag.classList.add("active");
     els.micBtn.setAttribute("aria-label", "停止监听");
@@ -92,8 +97,8 @@ async function checkLocalServer() {
     const tuning = data.tuning ? ` · ${data.tuning}` : "";
     els.supportText.textContent = `本地模型服务已连接：${data.asr_model}${tuning}`;
     els.recognitionMode.textContent = "本地模型";
-    els.providerLabel.textContent = data.tuning || "faster-whisper + NLLB";
-    setConnectionText("本地模型就绪");
+    els.providerLabel.textContent = data.translate_backend || "nllb";
+    setConnectionText(data.models_loaded?.asr ? "本地模型已加载" : "服务已连接，首次识别需要加载模型");
     return true;
   } catch {
     els.supportText.textContent = "本地模型服务未启动";
@@ -105,9 +110,21 @@ async function checkLocalServer() {
 }
 
 async function startLocalTranslation() {
+  if (state.starting) return;
+  state.starting = true;
+  const startToken = ++state.startToken;
+  try {
   if (!(await checkLocalServer())) {
     return;
   }
+
+  setConnectionText("正在准备识别和翻译模型，首次启动可能较慢…");
+  const warmed = await fetch(`${LOCAL_SERVER}/warmup?backend=${encodeURIComponent(state.settings.backend)}`, { method: "POST" });
+  if (!warmed.ok) {
+    setConnectionText("模型准备失败，请检查本地服务日志");
+    return;
+  }
+  if (startToken !== state.startToken) return;
 
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
     setConnectionText("当前运行时不支持麦克风录音");
@@ -116,29 +133,63 @@ async function startLocalTranslation() {
 
   try {
     state.stream = await getInputStream();
+    if (startToken !== state.startToken) {
+      state.stream.getTracks().forEach(track => track.stop());
+      state.stream = null;
+      return;
+    }
 
     state.audioContext = new AudioContext({ sampleRate: 48000 });
     state.sourceNode = state.audioContext.createMediaStreamSource(state.stream);
     state.processorNode = state.audioContext.createScriptProcessor(4096, 1, 1);
-    state.audioBuffers = [];
+    const generation = state.generation;
+    const sourceLang = els.sourceLang.value;
+    const targetLang = els.targetLang.value;
+    state.segmenter = new AudioSegmenter({
+      infer: async samples => {
+        const response = await fetch(`${LOCAL_SERVER}/vad`, {
+          method: "POST", headers: { "Content-Type": "application/octet-stream" },
+          body: samples, signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) throw new Error(`语音检测失败 ${response.status}`);
+        return (await response.json()).probabilities;
+      },
+      onChunk: ({ samples, overlapSeconds, revision, group }) => {
+        if (generation !== state.generation) return;
+        enqueueAudio(samples, overlapSeconds, sourceLang, targetLang, generation, revision, `${startToken}:${group}`);
+      },
+      onError: error => {
+        if (generation !== state.generation) return;
+        if (state.isListening && !state.isPaused) stopLocalTranslation({ pause: true });
+        setConnectionText(error.message || "语音检测失败，已暂停");
+      },
+    });
     state.processorNode.onaudioprocess = (event) => {
       if (!state.isListening || state.isPaused) return;
       const input = event.inputBuffer.getChannelData(0);
-      state.audioBuffers.push(new Float32Array(input));
+      const pcm = downsampleTo16Bit(input, state.audioContext.sampleRate, 16000);
+      state.segmenter?.push(Float32Array.from(pcm, value => value / 32768));
     };
     state.sourceNode.connect(state.processorNode);
     state.processorNode.connect(state.audioContext.destination);
 
     state.isListening = true;
     state.isPaused = false;
-    state.pendingChunks = [];
-    state.recordingTimer = window.setInterval(queueWavChunk, CHUNK_MS);
     els.interimBox.textContent = "正在听，说话后会连续输出原文。";
     els.translationPreview.textContent = "译文会跟随本地模型输出。";
     setConnectionText(`${getInputSourceLabel()}已连接，会按较完整的短句识别`);
     updateListeningUi();
   } catch (error) {
+    state.stream?.getTracks().forEach((track) => track.stop());
+    state.processorNode?.disconnect();
+    state.sourceNode?.disconnect();
+    state.audioContext?.close();
     setConnectionText(error.message || `无法打开${getInputSourceLabel()}`);
+  }
+  } catch (error) {
+    setConnectionText(error.message || "无法准备本地模型");
+  } finally {
+    state.starting = false;
   }
 }
 
@@ -157,6 +208,7 @@ async function getInputStream() {
     });
     stream.getVideoTracks().forEach((track) => track.stop());
     if (!stream.getAudioTracks().length) {
+      stream.getTracks().forEach((track) => track.stop());
       throw new Error("没有获取到电脑声音，请检查 Windows/Electron 的系统音频捕获权限");
     }
     return stream;
@@ -176,21 +228,19 @@ function getInputSourceLabel() {
 }
 
 function stopLocalTranslation({ pause = false } = {}) {
+  state.startToken += 1;
   state.isPaused = pause;
-  queueWavChunk();
-  if (state.recordingTimer) window.clearInterval(state.recordingTimer);
-  state.recordingTimer = null;
+  const segmenter = state.segmenter;
+  state.segmenter = null;
+  segmenter?.finish().catch(error => setConnectionText(error.message));
   state.processorNode?.disconnect();
   state.sourceNode?.disconnect();
   state.processorNode = null;
   state.sourceNode = null;
   state.audioContext?.close();
   state.audioContext = null;
-  state.audioBuffers = [];
   state.stream?.getTracks().forEach((track) => track.stop());
   state.stream = null;
-  state.pendingChunks = [];
-  state.isSending = false;
   if (!pause) {
     state.isListening = false;
   }
@@ -198,44 +248,16 @@ function stopLocalTranslation({ pause = false } = {}) {
   updateListeningUi();
 }
 
-function queueWavChunk() {
-  if (!state.audioBuffers.length || !state.audioContext) return;
-  const samples = mergeBuffers(state.audioBuffers);
-  state.audioBuffers = [];
-  const duration = samples.length / state.audioContext.sampleRate;
-  if (duration < MIN_AUDIO_SECONDS || !hasAudibleSignal(samples)) {
-    return;
-  }
-  const wavBlob = encodeWav(samples, state.audioContext.sampleRate, 16000);
-  state.pendingChunks.push(wavBlob);
+function enqueueAudio(samples, overlapSeconds, sourceLang, targetLang, generation, revision = false, group = null) {
+  const wavBlob = encodeWav(samples, 16000, 16000);
+  state.pendingChunks.push({ audio: wavBlob, sourceLang, targetLang, generation, overlapSeconds,
+    revision, group, settings: { backend: state.settings.backend, terms: { ...state.settings.terms } } });
+  if (state.pendingChunks.length >= 3) setConnectionText(`正在处理，积压 ${state.pendingChunks.length} 段语音`);
   flushNextChunk();
-}
-
-function mergeBuffers(buffers) {
-  const length = buffers.reduce((total, buffer) => total + buffer.length, 0);
-  const samples = new Float32Array(length);
-  let offset = 0;
-  for (const buffer of buffers) {
-    samples.set(buffer, offset);
-    offset += buffer.length;
+  if (state.pendingChunks.length + state.pendingTranslations.length >= 8 && state.isListening && !state.isPaused) {
+    stopLocalTranslation({ pause: true });
+    setConnectionText("处理积压较多，已暂停收音；已有语音会继续处理");
   }
-  return samples;
-}
-
-function hasAudibleSignal(samples) {
-  if (!samples.length) return false;
-  let sum = 0;
-  let peak = 0;
-  let activeSamples = 0;
-  for (let index = 0; index < samples.length; index += 1) {
-    const value = Math.abs(samples[index]);
-    peak = Math.max(peak, value);
-    if (value > 0.018) activeSamples += 1;
-    sum += value * value;
-  }
-  const rms = Math.sqrt(sum / samples.length);
-  const activeRatio = activeSamples / samples.length;
-  return rms > RMS_GATE && peak > PEAK_GATE && activeRatio > 0.012;
 }
 
 function encodeWav(samples, inputSampleRate, outputSampleRate) {
@@ -300,19 +322,28 @@ function writeAscii(view, offset, text) {
 async function flushNextChunk() {
   if (state.isSending || !state.pendingChunks.length) return;
   const chunk = state.pendingChunks.shift();
+  if (chunk.generation !== state.generation) {
+    window.setTimeout(flushNextChunk, 0);
+    return;
+  }
   state.isSending = true;
+  const controller = new AbortController();
+  state.controller = controller;
   updateListeningUi();
 
   const form = new FormData();
-  form.append("audio", chunk, "speech.wav");
-  form.append("source_lang", els.sourceLang.value);
-  form.append("target_lang", els.targetLang.value);
-  form.append("source_context", getRecentSourceContext());
+  form.append("audio", chunk.audio, "speech.wav");
+  form.append("source_lang", chunk.sourceLang);
+  form.append("target_lang", chunk.targetLang);
+  form.append("recognize_only", "true");
+  form.append("overlap_seconds", String(chunk.overlapSeconds || 0));
+  form.append("source_context", chunk.revision ? "" : getRecentSourceContext());
 
   try {
     const response = await fetch(`${LOCAL_SERVER}/transcribe-translate`, {
       method: "POST",
       body: form,
+      signal: controller.signal,
     });
     if (!response.ok) {
       let detail = "";
@@ -325,13 +356,24 @@ async function flushNextChunk() {
       throw new Error(`本地服务返回 ${response.status}${detail}`);
     }
     const data = await response.json();
+    if (chunk.generation !== state.generation) return;
     if (data.source) {
-      addUtterance(data.source, data.target || "");
-      setConnectionText("本地识别完成，继续监听");
+      const latest = state.utterances.at(-1);
+      const previous = chunk.revision && latest?.group === chunk.group ? latest : null;
+      const context = (previous ? state.utterances.slice(0, -1).slice(-3).map(row => row.sourceText).join(" ") : getRecentSourceContext()).slice(-1200);
+      const item = previous || addUtterance(data.source, "翻译中…");
+      item.sourceText = data.source;
+      item.targetText = "翻译中…";
+      item.version = (item.version || 0) + 1;
+      item.group = chunk.group;
+      renderUtterances();
+      state.pendingTranslations.push({ chunk, item, context, version: item.version, recognitionMs: data.timings_ms?.recognition });
+      flushNextTranslation();
     } else {
       setConnectionText("未检测到清晰语音，继续监听");
     }
   } catch (error) {
+    if (chunk.generation !== state.generation || error.name === "AbortError") return;
     const message = error.message || "本地识别失败";
     if (message.includes("Failed to fetch")) {
       setConnectionText("本地模型服务未启动或已退出，请重新运行 dist\\VoiceBridge.exe");
@@ -340,9 +382,47 @@ async function flushNextChunk() {
       setConnectionText(message);
     }
   } finally {
+    state.controller = null;
     state.isSending = false;
     updateListeningUi();
     window.setTimeout(flushNextChunk, 10);
+  }
+}
+
+async function flushNextTranslation() {
+  if (state.translationSending || !state.pendingTranslations.length) return;
+  const { chunk, item, context, recognitionMs, version } = state.pendingTranslations.shift();
+  if (chunk.generation !== state.generation || item.version !== version) {
+    window.setTimeout(flushNextTranslation, 0);
+    return;
+  }
+  state.translationSending = true;
+  updateListeningUi();
+  const controller = new AbortController();
+  state.translationController = controller;
+  try {
+    const response = await fetch(`${LOCAL_SERVER}/translate`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+      body: JSON.stringify({ text: item.sourceText, source_lang: chunk.sourceLang,
+        target_lang: chunk.targetLang, context, backend: chunk.settings?.backend || state.settings.backend,
+        terms: chunk.settings?.terms || state.settings.terms }),
+    });
+    if (!response.ok) throw new Error(`翻译服务返回 ${response.status}`);
+    const result = await response.json();
+    if (chunk.generation !== state.generation || item.version !== version) return;
+    item.targetText = result.target;
+    renderUtterances();
+    setConnectionText(`${result.backend}${result.warning ? "（已回退）" : ""} · 识别 ${recognitionMs ?? "?"} ms · 翻译 ${result.timings_ms?.translation ?? "?"} ms · 待处理 ${state.pendingChunks.length + state.pendingTranslations.length} 段`);
+  } catch (error) {
+    if (chunk.generation !== state.generation || item.version !== version || error.name === "AbortError") return;
+    item.targetText = "翻译失败，请检查模型服务";
+    renderUtterances();
+    setConnectionText(error.message);
+  } finally {
+    state.translationController = null;
+    state.translationSending = false;
+    updateListeningUi();
+    window.setTimeout(flushNextTranslation, 0);
   }
 }
 
@@ -355,6 +435,7 @@ function addUtterance(sourceText, targetText) {
   };
   state.utterances.push(item);
   renderUtterances();
+  return item;
 }
 
 function getRecentSourceContext() {
@@ -378,6 +459,12 @@ function renderUtterances() {
 }
 
 function clearSession() {
+  if (state.isListening || state.starting) stopLocalTranslation({ pause: true });
+  state.generation += 1;
+  state.controller?.abort();
+  state.translationController?.abort();
+  state.pendingChunks = [];
+  state.pendingTranslations = [];
   state.utterances = [];
   renderUtterances();
   els.interimBox.textContent = "点击下方麦克风开始说话。";
@@ -411,7 +498,45 @@ function closeSettings() {
   els.settingsDrawer.setAttribute("aria-hidden", "true");
 }
 
+function saveSettings() {
+  const terms = {};
+  for (const line of els.terminology.value.split(/\r?\n/).filter(line => line.trim())) {
+    const split = line.indexOf("=");
+    if (split <= 0 || !line.slice(split + 1).trim()) {
+      els.settingsFeedback.textContent = "术语格式不正确，请使用：原词=译词";
+      return;
+    }
+    terms[line.slice(0, split).trim()] = line.slice(split + 1).trim();
+  }
+  if (Object.keys(terms).length > 100) {
+    els.settingsFeedback.textContent = "术语表最多支持 100 项";
+    return;
+  }
+  const settings = { backend: els.localBackend.value, terms };
+  try {
+    localStorage.setItem("voicebridge-local-settings", JSON.stringify(settings));
+    state.settings = settings;
+    els.settingsFeedback.textContent = "已保存，新语音片段使用新设置";
+    closeSettings();
+  } catch {
+    els.settingsFeedback.textContent = "设置未能保存，请检查本地存储权限";
+  }
+}
+
+function loadSettings() {
+  try {
+    const settings = JSON.parse(localStorage.getItem("voicebridge-local-settings") || "null");
+    if (settings && ["hy-mt", "nllb"].includes(settings.backend) && settings.terms && typeof settings.terms === "object") {
+      state.settings = settings;
+    }
+  } catch { /* Keep defaults if local preferences are unavailable. */ }
+  els.localBackend.value = state.settings.backend;
+  els.terminology.value = Object.entries(state.settings.terms).map(([key, value]) => `${key}=${value}`).join("\n");
+}
+
 function swapLanguages() {
+  if (state.isListening) stopLocalTranslation({ pause: true });
+  clearSession();
   const sourceTranslateCode = getSelectedSourceTranslateCode();
   const targetCode = els.targetLang.value;
   const sourceOption = [...els.sourceLang.options].find((option) => option.dataset.translate === targetCode);
@@ -425,6 +550,10 @@ function getSelectedSourceTranslateCode() {
 
 function bindEvents() {
   els.micBtn.addEventListener("click", () => {
+    if (state.starting) {
+      stopLocalTranslation();
+      return;
+    }
     if (state.isListening && !state.isPaused) {
       stopLocalTranslation();
       return;
@@ -440,10 +569,15 @@ function bindEvents() {
   els.exportBtn.addEventListener("click", exportTranscript);
   els.settingsBtn.addEventListener("click", openSettings);
   els.closeSettingsBtn.addEventListener("click", closeSettings);
-  els.saveSettingsBtn.addEventListener("click", closeSettings);
+  els.saveSettingsBtn.addEventListener("click", saveSettings);
   els.swapLangBtn.addEventListener("click", swapLanguages);
   els.sourceLang.addEventListener("change", () => {
     if (state.isListening) stopLocalTranslation({ pause: true });
+    clearSession();
+  });
+  els.targetLang.addEventListener("change", () => {
+    if (state.isListening) stopLocalTranslation({ pause: true });
+    clearSession();
   });
   els.inputSource.addEventListener("change", () => {
     if (state.isListening) stopLocalTranslation({ pause: true });
@@ -451,6 +585,7 @@ function bindEvents() {
 }
 
 function init() {
+  loadSettings();
   bindEvents();
   clearSession();
   updateListeningUi();
